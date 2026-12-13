@@ -1,0 +1,12 @@
+/build/
+/dist/
+.zig-cache/
+zig-out/
+*.db
+*.db-*
+*.exe
+*.obj
+*.lib
+*.pdb
+*.zip
+*.log
