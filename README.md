@@ -56,3 +56,6 @@ If Zig is on PATH, run `.\build.ps1` without arguments. The script generates an 
 - **audio.c** downloads with WinHTTP on a worker thread, buffers compressed audio, decodes MP3 frames, and sends PCM samples to WinMM waveOut. A 512-point FFT drives the spectrum before volume scaling.
 - **minimp3.h** is the [minimp3](https://github.com/lieff/minimp3) decoder, embedded under its [CC0 dedication](https://creativecommons.org/publicdomain/zero/1.0/). Its original notice is included in the header.
 
+## License
+
+Pocket Radio is available under the [MIT License](LICENSE). The bundled minimp3 decoder retains its own CC0 dedication.
