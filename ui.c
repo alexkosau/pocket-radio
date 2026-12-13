@@ -119,13 +119,36 @@ static void paint(void){
     BitBlt(out,0,0,width,height,dc,0,0,SRCCOPY);
     SelectObject(dc,prev);DeleteObject(bmp);DeleteDC(dc);EndPaint(app,&p);
 }
+static HIMAGELIST transportImages[4];
+
+// Keep native themed buttons, captions, accelerators and keyboard focus.
+static void installIcons(HWND window){
+    const int metrics[2][2]={{SM_CXSMICON,SM_CYSMICON},{SM_CXICON,SM_CYICON}};
+    for(int n=0;n<2;n++){
+        HICON icon=LoadImageW(inst,MAKEINTRESOURCEW(1),IMAGE_ICON,
+            GetSystemMetrics(metrics[n][0]),GetSystemMetrics(metrics[n][1]),LR_SHARED);
+        if(icon)SendMessageW(window,WM_SETICON,n?ICON_BIG:ICON_SMALL,(LPARAM)icon);
+    }
+    int size=px(16);
+    for(int i=0;i<4;i++){
+        HICON icon=LoadImageW(inst,MAKEINTRESOURCEW(30+i),IMAGE_ICON,size,size,0);
+        if(!icon)continue;
+        HIMAGELIST images=ImageList_Create(size,size,ILC_COLOR32,1,1);
+        if(images && ImageList_AddIcon(images,icon)>=0){
+            BUTTON_IMAGELIST info={images,{px(7),0,px(3),0},BUTTON_IMAGELIST_ALIGN_LEFT};
+            if(SendMessageW(ctl(30+i),BCM_SETIMAGELIST,0,(LPARAM)&info))
+                transportImages[i]=images;
+        }
+        if(images && !transportImages[i])ImageList_Destroy(images);
+        DestroyIcon(icon);
+    }
+}
 static void layout(void){
     RECT r;GetClientRect(app,&r);int w=r.right,h=r.bottom,m=px(18),y=px(202),bh=px(30);
     int by=px(155);
-    MoveWindow(ctl(30),m,by,px(57),bh,1);
-    MoveWindow(ctl(31),px(81),by,px(80),bh,1);
-    MoveWindow(ctl(32),px(167),by,px(64),bh,1);
-    MoveWindow(ctl(33),px(237),by,px(57),bh,1);
+    int buttonWidth=min(px(82),(w-px(328))/4);
+    for(int i=0;i<4;i++)
+        MoveWindow(ctl(30+i),m+i*(buttonWidth+px(6)),by,buttonWidth,bh,1);
     MoveWindow(ctl(34),w-px(283),by+px(7),px(56),bh-px(8),1);
     MoveWindow(ctl(35),w-px(228),by+px(2),px(164),bh,1);
     MoveWindow(ctl(36),w-px(58),by+px(7),px(42),bh-px(8),1);
@@ -234,6 +257,7 @@ static INT_PTR CALLBACK mainDlg(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     case WM_INITDIALOG:{
         app=h;list=ctl(13);
         HDC dc=GetDC(h);dpi=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(h,dc);
+        installIcons(h);
         bold=font(32,650);body=font(15,400);small=font(12,650);
         SendMessageW(list,WM_SETFONT,(WPARAM)body,TRUE);
         ListView_SetExtendedListViewStyle(list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
@@ -307,6 +331,7 @@ void runUI(void){
         }
         if(!IsDialogMessageW(app,&m)){TranslateMessage(&m);DispatchMessageW(&m);}
     }
+    for(int i=0;i<4;i++)if(transportImages[i])ImageList_Destroy(transportImages[i]);
     DeleteObject(body);DeleteObject(bold);DeleteObject(small);shutdownDB();
 }
 
