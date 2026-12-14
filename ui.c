@@ -2,6 +2,8 @@
 #define _UNICODE
 #include <windows.h>
 #include <commctrl.h>
+#include <dwmapi.h>
+#include <uxtheme.h>
 #include <stdint.h>
 #include "audio.h"
 typedef int64_t ID;
@@ -30,6 +32,77 @@ static ID selected,editID;
 static WCHAR query[256],path[32768];
 static int px(int n){return MulDiv(n,dpi,96);}
 static HWND ctl(int id){return GetDlgItem(app,id);}
+// Classic system brushes do not follow the user's Windows app mode.
+static BOOL dark;
+static HWND editWindow;
+static HBRUSH panelBrush,fieldBrush;
+#define PANEL RGB(32,32,32)
+#define FIELD RGB(45,45,45)
+#define INK RGB(245,245,245)
+#define ACCENT RGB(96,205,255)
+static BOOL wantsDark(void){
+    DWORD light=1,bytes=sizeof(light);
+    return !contrast && RegGetValueW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme",RRF_RT_REG_DWORD,NULL,&light,&bytes)==ERROR_SUCCESS && !light;
+}
+// The header sends its custom-draw notifications to the list, not the dialog.
+static LRESULT CALLBACK headerInk(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,headerInk,id);
+    if(dark&&msg==WM_NOTIFY){
+        NMCUSTOMDRAW *draw=(NMCUSTOMDRAW*)lp;
+        if(draw->hdr.code==NM_CUSTOMDRAW&&draw->hdr.hwndFrom==ListView_GetHeader(h)){
+            if(draw->dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;
+            if(draw->dwDrawStage==CDDS_ITEMPREPAINT){
+                SetTextColor(draw->hdc,INK);
+                return CDRF_NEWFONT;
+            }
+        }
+    }
+    return DefSubclassProc(h,msg,wp,lp);
+}
+static Text hint;
+static LRESULT CALLBACK searchInk(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,searchInk,id);
+    LRESULT result=DefSubclassProc(h,msg,wp,lp);
+    if(dark&&msg==WM_PAINT&&hint&&!GetWindowTextLengthW(h)){
+        RECT r;SendMessageW(h,EM_GETRECT,0,(LPARAM)&r);
+        HDC dc=GetDC(h);
+        HGDIOBJ prev=SelectObject(dc,controlFont);
+        SetTextColor(dc,RGB(179,179,179));SetBkMode(dc,TRANSPARENT);
+        DrawTextW(dc,hint,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+        SelectObject(dc,prev);ReleaseDC(h,dc);
+    }
+    return result;
+}
+static void styleWindow(HWND h){
+    if(!h)return;
+    if(FAILED(DwmSetWindowAttribute(h,20,&dark,sizeof(dark))))
+        DwmSetWindowAttribute(h,19,&dark,sizeof(dark));
+    for(HWND child=GetWindow(h,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+        WCHAR cls[64];GetClassNameW(child,cls,64);
+        Text theme=!lstrcmpiW(cls,L"Edit")?L"DarkMode_CFD":L"DarkMode_Explorer";
+        SetWindowTheme(child,dark?theme:NULL,NULL);
+    }
+    if(h==app){
+        SetWindowTheme(ListView_GetHeader(list),dark?L"DarkMode_ItemsView":NULL,NULL);
+        ListView_SetBkColor(list,dark?FIELD:GetSysColor(COLOR_WINDOW));
+        ListView_SetTextBkColor(list,dark?FIELD:GetSysColor(COLOR_WINDOW));
+        ListView_SetTextColor(list,dark?INK:GetSysColor(COLOR_WINDOWTEXT));
+    }
+    RedrawWindow(h,NULL,NULL,RDW_FRAME|RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+}
+static INT_PTR colors(UINT msg,WPARAM wp){
+    if(!dark)return FALSE;
+    if(msg==WM_CTLCOLORDLG)return (INT_PTR)panelBrush;
+    if(msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN){
+        HDC dc=(HDC)wp;
+        SetTextColor(dc,INK);
+        SetBkColor(dc,msg==WM_CTLCOLOREDIT?FIELD:PANEL);
+        return (INT_PTR)(msg==WM_CTLCOLOREDIT?fieldBrush:panelBrush);
+    }
+    return FALSE;
+}
 static void fail(HWND h){MessageBoxW(h,dbError(),L"Pocket Radio database",MB_ICONERROR);}
 static int current(void){return ListView_GetNextItem(list,-1,LVNI_SELECTED);}
 static void get(int i,int col,WCHAR *out,int cap){
@@ -103,11 +176,11 @@ static void paint(void){
     HDC dc=CreateCompatibleDC(out);HBITMAP bmp=CreateCompatibleBitmap(out,width,height);
     HGDIOBJ prev=SelectObject(dc,bmp);
     // Match the native dialog, including its system high-contrast color pair.
-    COLORREF face=GetSysColor(COLOR_3DFACE),ink=GetSysColor(COLOR_BTNTEXT);
-    COLORREF accent=contrast?ink:GetSysColor(COLOR_HIGHLIGHT);
+    COLORREF face=dark?PANEL:GetSysColor(COLOR_3DFACE),ink=dark?INK:GetSysColor(COLOR_BTNTEXT);
+    COLORREF accent=dark?ACCENT:contrast?ink:GetSysColor(COLOR_HIGHLIGHT);
     COLORREF secondary=contrast?ink:blend(face,ink,72);
     COLORREF ticksMinor=contrast?ink:blend(face,ink,40);
-    FillRect(dc,&(RECT){0,0,width,height},GetSysColorBrush(COLOR_3DFACE));
+    FillRect(dc,&(RECT){0,0,width,height},dark?panelBrush:GetSysColorBrush(COLOR_3DFACE));
     SetBkMode(dc,TRANSPARENT);
     int top=px(11),titleY=top+captionHeight+px(3),detailY=titleY+titleHeight;
     label(dc,small,left,top,right-left-px(8),captionHeight,secondary,
@@ -135,6 +208,27 @@ static void paint(void){
     BitBlt(out,0,0,width,height,dc,0,0,SRCCOPY);
     SelectObject(dc,prev);DeleteObject(bmp);DeleteDC(dc);EndPaint(app,&p);
 }
+// Reuse the embedded glyphs' alpha masks with a light foreground.
+static HICON tint(HICON src,int size,COLORREF color){
+    ICONINFO ii;
+    if(!GetIconInfo(src,&ii))return src;
+    DWORD pixels[32*32];
+    BITMAPINFO b={.bmiHeader={sizeof(BITMAPINFOHEADER),size,size,1,32,BI_RGB}};
+    HDC dc=GetDC(NULL);
+    HICON out=NULL;
+    if(size<=32 && GetDIBits(dc,ii.hbmColor,0,size,pixels,&b,DIB_RGB_COLORS)==size){
+        for(int i=0;i<size*size;i++){
+            DWORD a=pixels[i]>>24;
+            pixels[i]=(a<<24)|((a*GetRValue(color)/255)<<16)|
+                      ((a*GetGValue(color)/255)<<8)|(a*GetBValue(color)/255);
+        }
+        if(SetDIBits(dc,ii.hbmColor,0,size,pixels,&b,DIB_RGB_COLORS)==size)
+            out=CreateIconIndirect(&ii);
+    }
+    ReleaseDC(NULL,dc);DeleteObject(ii.hbmColor);DeleteObject(ii.hbmMask);
+    if(!out)return src;
+    DestroyIcon(src);return out;
+}
 static HIMAGELIST transportImages[4];
 
 // Keep native themed buttons, captions, accelerators and keyboard focus.
@@ -150,6 +244,7 @@ static void installIcons(HWND window){
         HIMAGELIST previous=transportImages[i];
         HICON icon=LoadImageW(inst,MAKEINTRESOURCEW(30+i),IMAGE_ICON,size,size,0);
         if(!icon)continue;
+        if(dark||contrast)icon=tint(icon,size,contrast?GetSysColor(COLOR_BTNTEXT):i==1?ACCENT:INK);
         HIMAGELIST images=ImageList_Create(size,size,ILC_COLOR32,1,1);
         if(images && ImageList_AddIcon(images,icon)>=0){
             BUTTON_IMAGELIST info={images,{px(7),0,px(3),0},BUTTON_IMAGELIST_ALIGN_LEFT};
@@ -243,7 +338,8 @@ static void layout(void){
     MoveWindow(ctl(11),x,y,filterWidth,bh,TRUE);
     int searchWidth=x-m-px(14);
     MoveWindow(ctl(10),m,y+px(2),searchWidth,bh-px(4),TRUE);
-    SendMessageW(ctl(10),EM_SETCUEBANNER,TRUE,(LPARAM)(searchWidth<line*17?L"Search stations":L"Search stations, genres or countries"));
+    hint=searchWidth<line*17?L"Search stations":L"Search stations, genres or countries";
+    SendMessageW(ctl(10),EM_SETCUEBANNER,TRUE,(LPARAM)(dark?L"":hint));
     int listTop=y+bh+px(13);
     MoveWindow(list,m,listTop,w-2*m,max(1,bottom-px(14)-listTop),TRUE);
     x=w-m;
@@ -305,7 +401,7 @@ static LRESULT CALLBACK centerEdit(HWND edit,UINT msg,WPARAM wp,LPARAM lp,
         bottom.top=client.bottom;
         bottom.bottom+=(HIWORD(data)+1)/2;
         HDC dc=GetWindowDC(edit);
-        HBRUSH bg=GetSysColorBrush(COLOR_WINDOW);
+        HBRUSH bg=dark?fieldBrush:GetSysColorBrush(COLOR_WINDOW);
         FillRect(dc,&top,bg);
         FillRect(dc,&bottom,bg);
         ReleaseDC(edit,dc);
@@ -327,6 +423,7 @@ static void alignEdit(HWND edit){
 }
 static INT_PTR CALLBACK editor(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
+        editWindow=h;styleWindow(h);
         int cols[]={1,4,2,3},limits[]={150,2048,100,100};
         if(editID)SetWindowTextW(h,L"Edit station");
         for(int j=0;j<4;j++){
@@ -336,7 +433,8 @@ static INT_PTR CALLBACK editor(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         }
         return TRUE;
     }
-    if(msg!=WM_COMMAND)return FALSE;
+    if(msg==WM_DESTROY)editWindow=NULL;
+    if(msg!=WM_COMMAND)return colors(msg,wp);
     if(LOWORD(wp)==IDCANCEL){EndDialog(h,0);return TRUE;}
     if(LOWORD(wp)!=IDOK)return FALSE;
     WCHAR name[151],url[2049],genre[101],country[101];
@@ -412,27 +510,30 @@ static void action(int cmd){
     }
 }
 static INT_PTR CALLBACK mainDlg(HWND h,UINT msg,WPARAM wp,LPARAM lp){
+    INT_PTR brush=colors(msg,wp);if(brush)return brush;
     switch(msg){
     case WM_INITDIALOG:{
         app=h;list=ctl(13);
         HDC dc=GetDC(h);dpi=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(h,dc);
-        metrics();installIcons(h);
+        panelBrush=CreateSolidBrush(PANEL);fieldBrush=CreateSolidBrush(FIELD);
+        metrics();dark=wantsDark();installIcons(h);
         ListView_SetExtendedListViewStyle(list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
         Text cols[]={L"\x2605",L"Station",L"Genre",L"Country",L"URL"};
         for(int j=0;j<5;j++){
             LVCOLUMNW col={0};col.mask=LVCF_TEXT|LVCF_WIDTH;col.pszText=(WCHAR*)cols[j];
             ListView_InsertColumn(list,j,&col);
         }
-        SendMessageW(ctl(10),EM_SETCUEBANNER,TRUE,(LPARAM)L"Search stations, genres or countries");
+        SetWindowSubclass(list,headerInk,1,0);
+        SetWindowSubclass(ctl(10),searchInk,1,0);
         SendMessageW(ctl(10),EM_SETLIMITTEXT,255,0);
         SendMessageW(ctl(35),TBM_SETRANGE,TRUE,MAKELONG(0,100));
         SendMessageW(ctl(35),TBM_SETPAGESIZE,0,5);SendMessageW(ctl(35),TBM_SETPOS,TRUE,getVolume());updateLevel();EnableWindow(ctl(32),FALSE);
-        CheckDlgButton(h,11,fav);fitWindow();refresh();SetFocus(list);return FALSE;
+        CheckDlgButton(h,11,fav);styleWindow(h);fitWindow();refresh();SetFocus(list);return FALSE;
     }
     case WM_HSCROLL:if((HWND)lp==ctl(35))updateLevel();return TRUE;
     case WM_TIMER:
         if(wp==1)tick();
-        if(wp==2){KillTimer(h,2);metrics();installIcons(h);fitWindow();}
+        if(wp==2){KillTimer(h,2);metrics();dark=wantsDark();styleWindow(h);styleWindow(editWindow);installIcons(h);fitWindow();}
         return TRUE;
     case WM_PAINT:if(list){paint();return TRUE;}break;
     case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_SYSCOLORCHANGE:
@@ -451,7 +552,20 @@ static INT_PTR CALLBACK mainDlg(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(HIWORD(wp)==BN_CLICKED)action(LOWORD(wp));
         return TRUE;
     case WM_NOTIFY:{
-        NMHDR *hdr=(NMHDR*)lp;if(hdr->hwndFrom!=list||loading)break;
+        NMHDR *hdr=(NMHDR*)lp;
+        if(dark&&hdr->idFrom==35&&hdr->code==NM_CUSTOMDRAW){
+            NMCUSTOMDRAW *d=(NMCUSTOMDRAW*)lp;
+            if(d->dwDrawStage==CDDS_PREPAINT){
+                SetWindowLongPtrW(h,DWLP_MSGRESULT,CDRF_NOTIFYITEMDRAW);return TRUE;
+            }
+            if(d->dwDrawStage==CDDS_ITEMPREPAINT&&d->dwItemSpec==TBCD_CHANNEL){
+                RECT r=d->rc;
+                box(d->hdc,r.left,r.top,r.right-r.left,r.bottom-r.top,RGB(145,145,145));
+                box(d->hdc,r.left,r.top,MulDiv(r.right-r.left,level,100),r.bottom-r.top,ACCENT);
+                SetWindowLongPtrW(h,DWLP_MSGRESULT,CDRF_SKIPDEFAULT);return TRUE;
+            }
+        }
+        if(hdr->hwndFrom!=list||loading)break;
         if(hdr->code==LVN_ITEMCHANGED)syncSelection();
         if(hdr->code==LVN_COLUMNCLICK){
             int col=((NMLISTVIEW*)lp)->iSubItem+1;
@@ -501,6 +615,7 @@ void runUI(void){
         if(!IsDialogMessageW(app,&m)){TranslateMessage(&m);DispatchMessageW(&m);}
     }
     for(int i=0;i<4;i++)if(transportImages[i])ImageList_Destroy(transportImages[i]);
+    DeleteObject(panelBrush);DeleteObject(fieldBrush);
     DeleteObject(controlFont);DeleteObject(body);DeleteObject(bold);DeleteObject(small);shutdownDB();
 }
 
