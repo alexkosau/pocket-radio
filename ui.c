@@ -21,7 +21,10 @@ static WCHAR playingName[160],playingURL[2049];
 static Meter meter;
 static void updateLevel(void);
 static HINSTANCE inst;
-static HFONT bold,small,body;
+static HFONT bold,small,body,controlFont;
+static int line,headHeight,titleHeight,bodyHeight,captionHeight,statusWidth,contrast;
+static int buttonHeight,transportWidth,volumeWidth,percentWidth,filterWidth,addWidth;
+static int actions[4],countWidth,minWidth,minHeight;
 static int dpi,sort,fav,loading,count,target;
 static ID selected,editID;
 static WCHAR query[256],path[32768];
@@ -57,8 +60,9 @@ static void syncSelection(void){
     for(int j=15;j<=18;j++)EnableWindow(ctl(j),selected!=0);
     SetWindowTextW(ctl(15),liked(n)?L"Unfa&vorite":L"Fa&vorite");
     EnableWindow(ctl(31),selected!=0);EnableWindow(ctl(30),count>0);EnableWindow(ctl(33),count>0);
-    RECT r;GetClientRect(app,&r);r.bottom=px(143);InvalidateRect(app,&r,FALSE);
+    RECT r;GetClientRect(app,&r);r.bottom=headHeight;InvalidateRect(app,&r,FALSE);
 }
+static void sizeColumns(void);
 static void refresh(void){
     loading=1;count=0;target=-1;
     SendMessageW(list,WM_SETREDRAW,0,0);ListView_DeleteAllItems(list);
@@ -69,7 +73,7 @@ static void refresh(void){
         ListView_SetItemState(list,target,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
         ListView_EnsureVisible(list,target,FALSE);
     }
-    SendMessageW(list,WM_SETREDRAW,1,0);InvalidateRect(list,NULL,TRUE);
+    SendMessageW(list,WM_SETREDRAW,1,0);sizeColumns();InvalidateRect(list,NULL,TRUE);
     WCHAR b[64];wsprintfW(b,L"%d station%s",count,count==1?L"":L"s");
     SetWindowTextW(ctl(14),b);
     HWND header=ListView_GetHeader(list);
@@ -90,32 +94,35 @@ static void label(HDC dc,HFONT font,int x,int y,int width,int height,COLORREF co
 }
 static void paint(void){
     PAINTSTRUCT p;HDC out=BeginPaint(app,&p);RECT r;GetClientRect(app,&r);
-    int width=r.right,height=px(143),left=px(22),right=width-px(218);
+    int width=r.right,height=headHeight,left=px(22),right=width-left-statusWidth;
     HDC dc=CreateCompatibleDC(out);HBITMAP bmp=CreateCompatibleBitmap(out,width,height);
     HGDIOBJ prev=SelectObject(dc,bmp);
     COLORREF amber=RGB(255,188,94),mint=RGB(139,222,201),dim=RGB(166,192,191);
-    box(dc,0,0,width,height,RGB(17,39,46));SetBkMode(dc,TRANSPARENT);
-    label(dc,small,left,px(11),px(270),px(24),mint,L"P O C K E T   /   R A D I O");
+    if(contrast)amber=mint=dim=GetSysColor(COLOR_WINDOWTEXT);
+    box(dc,0,0,width,height,contrast?GetSysColor(COLOR_WINDOW):RGB(17,39,46));SetBkMode(dc,TRANSPARENT);
+    int top=px(11),titleY=top+captionHeight+px(3),detailY=titleY+titleHeight;
+    label(dc,small,left,top,right-left-px(8),captionHeight,mint,
+          right-left<line*13?L"Pocket Radio":L"P O C K E T   /   R A D I O");
     WCHAR statusText[100];
     Text states[]={L"READY",L"CONNECTING...",L"BUFFERING...",L"LIVE",L"CONNECTION FAILED",L"MP3 STREAM REQUIRED",L"AUDIO DEVICE ERROR",L"STREAM ENDED"};
     if(meter.state==LIVE)wsprintfW(statusText,L"LIVE     /     MP3    %d kbps",meter.kbps);
     else lstrcpyW(statusText,states[meter.state]);
-    label(dc,small,right,px(11),px(212),px(24),amber,statusText);
+    label(dc,small,right,top,statusWidth,captionHeight,amber,statusText);
     int n=current();WCHAR name[160],url[2049];
     get(n,1,name,160);get(n,4,url,2049);
     int show=playing!=0;
-    label(dc,bold,left,px(38),show?right-left-px(12):width-left*2,px(42),RGB(248,250,243),show?playingName:n>=0?name:count?L"Select a station":L"No matching stations");
-    label(dc,body,left,px(79),show?right-left-px(12):width-left*2,px(22),dim,show?playingURL:n>=0?url:L"Add a station or change the filter.");
+    label(dc,bold,left,titleY,show?width-left*2-px(210):width-left*2,titleHeight,contrast?mint:RGB(248,250,243),show?playingName:n>=0?name:count?L"Select a station":L"No matching stations");
+    label(dc,body,left,detailY,show?width-left*2-px(210):width-left*2,bodyHeight,dim,show?playingURL:n>=0?url:L"Add a station or change the filter.");
     if(show)for(int i=0;i<BANDS;i++){
         int h=meter.state==LIVE?px(2+(int)(53*meter.bars[i])):px(2);
-        box(dc,right+i*px(8),px(96)-h,px(5),h,i>=18?amber:mint);
+        box(dc,width-left-px(192)+px(8*i),detailY+bodyHeight-px(5)-h,px(5),h,i>=18?amber:mint);
     }
     int ticks=(width-left*2)/px(7);
     for(int i=0;i<=ticks;i++){
         int h=px(i%5?7:14);
-        box(dc,left+i*px(7),px(128)-h,px(1),h,i%5?RGB(64,104,107):mint);
+        box(dc,left+i*px(7),height-px(15)-h,px(1),h,i%5?RGB(64,104,107):mint);
     }
-    if(n>=0&&count)box(dc,left+MulDiv(width-left*2,n*2+1,count*2),px(106),px(3),px(28),amber);
+    if(n>=0&&count)box(dc,left+MulDiv(width-left*2,n*2+1,count*2),height-px(37),px(3),px(28),amber);
     BitBlt(out,0,0,width,height,dc,0,0,SRCCOPY);
     SelectObject(dc,prev);DeleteObject(bmp);DeleteDC(dc);EndPaint(app,&p);
 }
@@ -129,8 +136,9 @@ static void installIcons(HWND window){
             GetSystemMetrics(metrics[n][0]),GetSystemMetrics(metrics[n][1]),LR_SHARED);
         if(icon)SendMessageW(window,WM_SETICON,n?ICON_BIG:ICON_SMALL,(LPARAM)icon);
     }
-    int size=px(16);
+    int size=max(px(16),min(px(32),line*2/3));
     for(int i=0;i<4;i++){
+        HIMAGELIST previous=transportImages[i];
         HICON icon=LoadImageW(inst,MAKEINTRESOURCEW(30+i),IMAGE_ICON,size,size,0);
         if(!icon)continue;
         HIMAGELIST images=ImageList_Create(size,size,ILC_COLOR32,1,1);
@@ -139,30 +147,126 @@ static void installIcons(HWND window){
             if(SendMessageW(ctl(30+i),BCM_SETIMAGELIST,0,(LPARAM)&info))
                 transportImages[i]=images;
         }
-        if(images && !transportImages[i])ImageList_Destroy(images);
+        if(transportImages[i]!=previous){if(previous)ImageList_Destroy(previous);}
+        else if(images)ImageList_Destroy(images);
         DestroyIcon(icon);
     }
 }
+static int measure(HDC dc,Text text){
+    SIZE size;
+    GetTextExtentPoint32W(dc,text,lstrlenW(text),&size);
+    return size.cx;
+}
+static int lineHeight(HDC dc,HFONT f){
+    TEXTMETRICW tm;
+    SelectObject(dc,f);
+    GetTextMetricsW(dc,&tm);
+    return tm.tmHeight;
+}
+static HFONT derivedFont(LOGFONTW f,int height,int weight){
+    f.lfHeight=-height;
+    f.lfWeight=weight;
+    return CreateFontIndirectW(&f);
+}
+// Use the system message font. It already includes Windows accessibility scaling.
+static void metrics(void){
+    NONCLIENTMETRICSW settings={sizeof(settings)};
+    if(!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(settings),&settings,0))
+        GetObjectW(GetStockObject(DEFAULT_GUI_FONT),sizeof(LOGFONTW),&settings.lfMessageFont);
+    HIGHCONTRASTW hc={sizeof(hc)};
+    contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+    LOGFONTW f=settings.lfMessageFont;
+    int em=max(px(12),abs(f.lfHeight));
+    HFONT old[]={controlFont,body,small,bold};
+    controlFont=CreateFontIndirectW(&f);
+    body=derivedFont(f,max(px(15),em),FW_NORMAL);
+    small=derivedFont(f,em,FW_SEMIBOLD);
+    bold=derivedFont(f,px(20)+em,FW_SEMIBOLD);
+    HDC dc=GetDC(app);
+    HGDIOBJ prev=SelectObject(dc,small);
+    captionHeight=max(px(24),lineHeight(dc,small));
+    statusWidth=max(px(196),measure(dc,L"MP3 STREAM REQUIRED")+px(6));
+    statusWidth=max(statusWidth,measure(dc,L"LIVE     /     MP3    320 kbps")+px(6));
+    titleHeight=max(px(42),lineHeight(dc,bold));
+    bodyHeight=max(px(22),lineHeight(dc,body));
+    headHeight=px(56)+captionHeight+titleHeight+bodyHeight;
+    line=lineHeight(dc,controlFont);
+    buttonHeight=max(px(30),line+px(12));
+    transportWidth=px(32)+max(px(16),min(px(32),line*2/3))+max(measure(dc,L"Prev"),max(measure(dc,L"Stop"),measure(dc,L"Next")));
+    volumeWidth=measure(dc,L"Volume")+px(14);
+    percentWidth=measure(dc,L"100%")+px(9);
+    filterWidth=measure(dc,L"Favorites only")+GetSystemMetrics(SM_CXMENUCHECK)+px(22);
+    addWidth=max(px(124),measure(dc,L"+  Add station")+px(30));
+    countWidth=measure(dc,L"9999 stations")+px(12);
+    int footer=countWidth+px(68);
+    Text names[]={L"Unfavorite",L"Edit",L"Copy URL",L"Delete"};
+    int base[]={114,76,100,80};
+    for(int i=0;i<4;i++){
+        actions[i]=max(px(base[i]),measure(dc,names[i])+px(32));
+        footer+=actions[i];
+    }
+    minWidth=max(px(594),max(footer,4*transportWidth+volumeWidth+percentWidth+px(170)));
+    minWidth=max(minWidth,filterWidth+addWidth+px(80)+measure(dc,L"Search stations"));
+    minHeight=headHeight+3*buttonHeight+px(86)+3*bodyHeight;
+    SelectObject(dc,prev);ReleaseDC(app,dc);
+    for(int id=10;id<=36;id++){
+        HWND child=ctl(id);
+        if(child)SendMessageW(child,WM_SETFONT,(WPARAM)(child==list?body:controlFont),TRUE);
+    }
+    for(int i=0;i<4;i++)if(old[i])DeleteObject(old[i]);
+}
 static void layout(void){
-    RECT r;GetClientRect(app,&r);int w=r.right,h=r.bottom,m=px(18),y=px(202),bh=px(30);
-    int by=px(155);
-    int buttonWidth=min(px(82),(w-px(328))/4);
+    RECT r;GetClientRect(app,&r);
+    int w=r.right,h=r.bottom,m=px(18),bh=buttonHeight,gap=px(8);
+    int by=headHeight+px(12),y=by+bh+px(15),bottom=h-bh-px(16);
+    int buttons=max(transportWidth,min(px(82),(w-volumeWidth-percentWidth-px(240))/4));
     for(int i=0;i<4;i++)
-        MoveWindow(ctl(30+i),m+i*(buttonWidth+px(6)),by,buttonWidth,bh,1);
-    MoveWindow(ctl(34),w-px(283),by+px(7),px(56),bh-px(8),1);
-    MoveWindow(ctl(35),w-px(228),by+px(2),px(164),bh,1);
-    MoveWindow(ctl(36),w-px(58),by+px(7),px(42),bh-px(8),1);
-    MoveWindow(ctl(10),m,y,w-px(310),bh,1);
-    MoveWindow(ctl(11),w-px(273),y,px(125),bh,1);
-    MoveWindow(ctl(12),w-px(142),y,px(124),bh,1);
-    MoveWindow(list,m,px(245),w-2*m,h-px(305),1);
-    MoveWindow(ctl(14),m,h-px(38),px(110),px(24),1);
-    int sizes[]={114,76,100,80},x=w-m;
-    for(int i=3;i>=0;i--){x-=px(sizes[i]);MoveWindow(ctl(15+i),x,h-px(46),px(sizes[i]),bh,1);x-=px(8);}
-    GetClientRect(list,&r);int span=r.right-px(45);
-    ListView_SetColumnWidth(list,0,px(45));ListView_SetColumnWidth(list,1,span/2);
-    ListView_SetColumnWidth(list,2,span/4);ListView_SetColumnWidth(list,3,span-span/2-span/4);
+        MoveWindow(ctl(30+i),m+i*(buttons+px(6)),by,buttons,bh,TRUE);
+    int slider=min(px(164),w-2*m-4*buttons-volumeWidth-percentWidth-px(36));
+    int x=w-m-percentWidth,ty=by+(bh-line)/2;
+    MoveWindow(ctl(36),x,ty,percentWidth,line,TRUE);
+    x-=slider+gap;
+    MoveWindow(ctl(35),x,by+(bh-px(26))/2,slider,px(26),TRUE);
+    MoveWindow(ctl(34),x-volumeWidth,ty,volumeWidth,line,TRUE);
+    x=w-m-addWidth;
+    MoveWindow(ctl(12),x,y,addWidth,bh,TRUE);
+    x-=filterWidth+gap;
+    MoveWindow(ctl(11),x,y,filterWidth,bh,TRUE);
+    int searchWidth=x-m-px(14);
+    MoveWindow(ctl(10),m,y+px(2),searchWidth,bh-px(4),TRUE);
+    SendMessageW(ctl(10),EM_SETCUEBANNER,TRUE,(LPARAM)(searchWidth<line*17?L"Search stations":L"Search stations, genres or countries"));
+    int listTop=y+bh+px(13);
+    MoveWindow(list,m,listTop,w-2*m,max(1,bottom-px(14)-listTop),TRUE);
+    x=w-m;
+    for(int i=3;i>=0;i--){x-=actions[i];MoveWindow(ctl(15+i),x,bottom,actions[i],bh,TRUE);x-=gap;}
+    MoveWindow(ctl(14),m,bottom+(bh-line)/2,x-m,line,TRUE);
+    sizeColumns();
     InvalidateRect(app,NULL,TRUE);
+}
+static void sizeColumns(void){
+    RECT r;
+    GetClientRect(list,&r);
+    int star=max(px(45),bodyHeight+px(24)),span=max(0,r.right-star);
+    ListView_SetColumnWidth(list,0,star);ListView_SetColumnWidth(list,1,span/2);
+    ListView_SetColumnWidth(list,2,span/4);ListView_SetColumnWidth(list,3,span-span/2-span/4);
+}
+static void fitWindow(void){
+    RECT outer,client;
+    GetWindowRect(app,&outer);GetClientRect(app,&client);
+    MONITORINFO mi={sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(app,MONITOR_DEFAULTTONEAREST),&mi);
+    RECT area=mi.rcWork;
+    int width=outer.right-outer.left,height=outer.bottom-outer.top;
+    int dw=width-client.right,dh=height-client.bottom;
+    int wantW=max(width,minWidth+dw+max(0,line-px(15))*10);
+    int wantH=max(height,minHeight+dh+max(0,line-px(15))*13);
+    wantW=min(wantW,area.right-area.left);
+    wantH=min(wantH,area.bottom-area.top);
+    if(!IsZoomed(app)&&!IsIconic(app)&&(width!=wantW||height!=wantH))
+        SetWindowPos(app,NULL,max(area.left,min(area.right-wantW,outer.left+(width-wantW)/2)),
+            max(area.top,min(area.bottom-wantH,outer.top+(height-wantH)/2)),
+            wantW,wantH,SWP_NOZORDER|SWP_NOACTIVATE);
+    if(!IsIconic(app))layout();
 }
 // Keep native single-line behavior (including paste, Tab and Enter).
 // Center the client area inside the border after Windows measures the theme.
@@ -261,7 +365,7 @@ static void updateLevel(void){
 static void tick(void){
     meter=audioMeter();if(meter.state>=FAILED_NET)KillTimer(app,1);
     EnableWindow(ctl(32),playing!=0);
-    RECT r;GetClientRect(app,&r);r.bottom=px(143);InvalidateRect(app,&r,FALSE);
+    RECT r;GetClientRect(app,&r);r.bottom=headHeight;InvalidateRect(app,&r,FALSE);
 }
 static void stopPlaying(void){
     if(GetFocus()==ctl(32))SetFocus(list);KillTimer(app,1);audioStop();playing=0;tick();
@@ -298,17 +402,12 @@ static void action(int cmd){
         SetFocus(list);
     }
 }
-static HFONT font(int sz,int weight){
-    return CreateFontW(-px(sz),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-}
 static INT_PTR CALLBACK mainDlg(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_INITDIALOG:{
         app=h;list=ctl(13);
         HDC dc=GetDC(h);dpi=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(h,dc);
-        installIcons(h);
-        bold=font(32,650);body=font(15,400);small=font(12,650);
-        SendMessageW(list,WM_SETFONT,(WPARAM)body,TRUE);
+        metrics();installIcons(h);
         ListView_SetExtendedListViewStyle(list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
         Text cols[]={L"\x2605",L"Station",L"Genre",L"Country",L"URL"};
         for(int j=0;j<5;j++){
@@ -319,13 +418,25 @@ static INT_PTR CALLBACK mainDlg(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         SendMessageW(ctl(10),EM_SETLIMITTEXT,255,0);
         SendMessageW(ctl(35),TBM_SETRANGE,TRUE,MAKELONG(0,100));
         SendMessageW(ctl(35),TBM_SETPAGESIZE,0,5);SendMessageW(ctl(35),TBM_SETPOS,TRUE,getVolume());updateLevel();EnableWindow(ctl(32),FALSE);
-        CheckDlgButton(h,11,fav);layout();refresh();SetFocus(list);return FALSE;
+        CheckDlgButton(h,11,fav);fitWindow();refresh();SetFocus(list);return FALSE;
     }
     case WM_HSCROLL:if((HWND)lp==ctl(35))updateLevel();return TRUE;
-    case WM_TIMER:if(wp==1)tick();return TRUE;
+    case WM_TIMER:
+        if(wp==1)tick();
+        if(wp==2){KillTimer(h,2);metrics();installIcons(h);fitWindow();}
+        return TRUE;
     case WM_PAINT:if(list){paint();return TRUE;}break;
-    case WM_SIZE:if(list&&wp!=SIZE_MINIMIZED)layout();break;
-    case WM_GETMINMAXINFO:if(dpi)((MINMAXINFO*)lp)->ptMinTrackSize=(POINT){px(610),px(480)};return TRUE;
+    case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_SYSCOLORCHANGE:
+        if(controlFont)SetTimer(h,2,100,NULL);
+        break;
+    case WM_SIZE:if(controlFont&&wp!=SIZE_MINIMIZED)layout();break;
+    case WM_SHOWWINDOW:if(wp&&controlFont)layout();break;
+    case WM_GETMINMAXINFO:if(minWidth){
+        RECT r={0,0,minWidth,minHeight};
+        AdjustWindowRectEx(&r,GetWindowLongW(h,GWL_STYLE),FALSE,GetWindowLongW(h,GWL_EXSTYLE));
+        ((MINMAXINFO*)lp)->ptMinTrackSize=(POINT){r.right-r.left,r.bottom-r.top};
+        return TRUE;
+    }break;
     case WM_COMMAND:
         if(LOWORD(wp)==10&&HIWORD(wp)==EN_CHANGE&&!loading)refresh();
         if(HIWORD(wp)==BN_CLICKED)action(LOWORD(wp));
@@ -381,6 +492,6 @@ void runUI(void){
         if(!IsDialogMessageW(app,&m)){TranslateMessage(&m);DispatchMessageW(&m);}
     }
     for(int i=0;i<4;i++)if(transportImages[i])ImageList_Destroy(transportImages[i]);
-    DeleteObject(body);DeleteObject(bold);DeleteObject(small);shutdownDB();
+    DeleteObject(controlFont);DeleteObject(body);DeleteObject(bold);DeleteObject(small);shutdownDB();
 }
 
