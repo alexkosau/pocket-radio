@@ -164,11 +164,60 @@ static void layout(void){
     ListView_SetColumnWidth(list,2,span/4);ListView_SetColumnWidth(list,3,span-span/2-span/4);
     InvalidateRect(app,NULL,TRUE);
 }
+// Keep native single-line behavior (including paste, Tab and Enter).
+// Center the client area inside the border after Windows measures the theme.
+static LRESULT CALLBACK centerEdit(HWND edit,UINT msg,WPARAM wp,LPARAM lp,
+                                   UINT_PTR id,DWORD_PTR data){
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(edit,centerEdit,id);
+    LRESULT result=DefSubclassProc(edit,msg,wp,lp);
+    if(msg==WM_NCHITTEST && result==HTBORDER)return HTCLIENT; // Clickable vertical padding
+    if(msg==WM_NCCALCSIZE){
+        RECT *r=wp?&((NCCALCSIZE_PARAMS*)lp)->rgrc[0]:(RECT*)lp;
+        int extra=r->bottom-r->top-LOWORD(data);
+        if(extra>0){
+            r->top+=extra/2;
+            r->bottom-=extra-extra/2;
+        }
+    }
+    if(msg==WM_NCPAINT){
+        // Fill only the newly exposed padding, leaving the themed frame intact.
+        RECT window,client;
+        GetWindowRect(edit,&window);
+        GetClientRect(edit,&client);
+        MapWindowPoints(edit,NULL,(POINT*)&client,2);
+        OffsetRect(&client,-window.left,-window.top);
+        RECT top=client,bottom=client;
+        top.bottom=client.top;
+        top.top-=HIWORD(data)/2;
+        bottom.top=client.bottom;
+        bottom.bottom+=(HIWORD(data)+1)/2;
+        HDC dc=GetWindowDC(edit);
+        HBRUSH bg=GetSysColorBrush(COLOR_WINDOW);
+        FillRect(dc,&top,bg);
+        FillRect(dc,&bottom,bg);
+        ReleaseDC(edit,dc);
+    }
+    return result;
+}
+static void alignEdit(HWND edit){
+    HDC dc=GetDC(edit);
+    HGDIOBJ old=SelectObject(dc,(HFONT)SendMessageW(edit,WM_GETFONT,0,0));
+    TEXTMETRICW tm;
+    BOOL measured=GetTextMetricsW(dc,&tm);
+    SelectObject(dc,old);
+    ReleaseDC(edit,dc);
+    RECT r;
+    GetClientRect(edit,&r);
+    if(measured && r.bottom>tm.tmHeight &&
+       SetWindowSubclass(edit,centerEdit,1,MAKELONG(tm.tmHeight,r.bottom-tm.tmHeight)))
+        SetWindowPos(edit,NULL,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+}
 static INT_PTR CALLBACK editor(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         int cols[]={1,4,2,3},limits[]={150,2048,100,100};
         if(editID)SetWindowTextW(h,L"Edit station");
         for(int j=0;j<4;j++){
+            alignEdit(GetDlgItem(h,20+j));
             SendDlgItemMessageW(h,20+j,EM_SETLIMITTEXT,limits[j],0);
             if(editID){WCHAR b[2049];get(current(),cols[j],b,2049);SetDlgItemTextW(h,20+j,b);}
         }
