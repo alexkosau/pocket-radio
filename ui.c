@@ -92,37 +92,46 @@ static void label(HDC dc,HFONT font,int x,int y,int width,int height,COLORREF co
     RECT r={x,y,x+width,y+height};SelectObject(dc,font);SetTextColor(dc,color);
     DrawTextW(dc,s,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
 }
+static COLORREF blend(COLORREF a,COLORREF b,int percent){
+    return RGB(GetRValue(a)+MulDiv(GetRValue(b)-GetRValue(a),percent,100),
+               GetGValue(a)+MulDiv(GetGValue(b)-GetGValue(a),percent,100),
+               GetBValue(a)+MulDiv(GetBValue(b)-GetBValue(a),percent,100));
+}
 static void paint(void){
     PAINTSTRUCT p;HDC out=BeginPaint(app,&p);RECT r;GetClientRect(app,&r);
     int width=r.right,height=headHeight,left=px(22),right=width-left-statusWidth;
     HDC dc=CreateCompatibleDC(out);HBITMAP bmp=CreateCompatibleBitmap(out,width,height);
     HGDIOBJ prev=SelectObject(dc,bmp);
-    COLORREF amber=RGB(255,188,94),mint=RGB(139,222,201),dim=RGB(166,192,191);
-    if(contrast)amber=mint=dim=GetSysColor(COLOR_WINDOWTEXT);
-    box(dc,0,0,width,height,contrast?GetSysColor(COLOR_WINDOW):RGB(17,39,46));SetBkMode(dc,TRANSPARENT);
+    // Match the native dialog, including its system high-contrast color pair.
+    COLORREF face=GetSysColor(COLOR_3DFACE),ink=GetSysColor(COLOR_BTNTEXT);
+    COLORREF accent=contrast?ink:GetSysColor(COLOR_HIGHLIGHT);
+    COLORREF secondary=contrast?ink:blend(face,ink,72);
+    COLORREF ticksMinor=contrast?ink:blend(face,ink,40);
+    FillRect(dc,&(RECT){0,0,width,height},GetSysColorBrush(COLOR_3DFACE));
+    SetBkMode(dc,TRANSPARENT);
     int top=px(11),titleY=top+captionHeight+px(3),detailY=titleY+titleHeight;
-    label(dc,small,left,top,right-left-px(8),captionHeight,mint,
+    label(dc,small,left,top,right-left-px(8),captionHeight,secondary,
           right-left<line*13?L"Pocket Radio":L"P O C K E T   /   R A D I O");
     WCHAR statusText[100];
     Text states[]={L"READY",L"CONNECTING...",L"BUFFERING...",L"LIVE",L"CONNECTION FAILED",L"MP3 STREAM REQUIRED",L"AUDIO DEVICE ERROR",L"STREAM ENDED"};
     if(meter.state==LIVE)wsprintfW(statusText,L"LIVE     /     MP3    %d kbps",meter.kbps);
     else lstrcpyW(statusText,states[meter.state]);
-    label(dc,small,right,top,statusWidth,captionHeight,amber,statusText);
+    label(dc,small,right,top,statusWidth,captionHeight,ink,statusText);
     int n=current();WCHAR name[160],url[2049];
     get(n,1,name,160);get(n,4,url,2049);
     int show=playing!=0;
-    label(dc,bold,left,titleY,show?width-left*2-px(210):width-left*2,titleHeight,contrast?mint:RGB(248,250,243),show?playingName:n>=0?name:count?L"Select a station":L"No matching stations");
-    label(dc,body,left,detailY,show?width-left*2-px(210):width-left*2,bodyHeight,dim,show?playingURL:n>=0?url:L"Add a station or change the filter.");
+    label(dc,bold,left,titleY,show?width-left*2-px(210):width-left*2,titleHeight,ink,show?playingName:n>=0?name:count?L"Select a station":L"No matching stations");
+    label(dc,body,left,detailY,show?width-left*2-px(210):width-left*2,bodyHeight,secondary,show?playingURL:n>=0?url:L"Add a station or change the filter.");
     if(show)for(int i=0;i<BANDS;i++){
         int h=meter.state==LIVE?px(2+(int)(53*meter.bars[i])):px(2);
-        box(dc,width-left-px(192)+px(8*i),detailY+bodyHeight-px(5)-h,px(5),h,i>=18?amber:mint);
+        box(dc,width-left-px(192)+px(8*i),detailY+bodyHeight-px(5)-h,px(5),h,i>=18?ink:accent);
     }
     int ticks=(width-left*2)/px(7);
     for(int i=0;i<=ticks;i++){
         int h=px(i%5?7:14);
-        box(dc,left+i*px(7),height-px(15)-h,px(1),h,i%5?RGB(64,104,107):mint);
+        box(dc,left+i*px(7),height-px(15)-h,px(1),h,i%5?ticksMinor:secondary);
     }
-    if(n>=0&&count)box(dc,left+MulDiv(width-left*2,n*2+1,count*2),height-px(37),px(3),px(28),amber);
+    if(n>=0&&count)box(dc,left+MulDiv(width-left*2,n*2+1,count*2),height-px(37),px(3),px(28),accent);
     BitBlt(out,0,0,width,height,dc,0,0,SRCCOPY);
     SelectObject(dc,prev);DeleteObject(bmp);DeleteDC(dc);EndPaint(app,&p);
 }
