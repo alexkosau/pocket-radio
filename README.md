@@ -1,24 +1,42 @@
-# Pocket Radio
+<p align="center"><img src="icons/radio.svg" width="80" alt=""></p>
+<h1 align="center">Pocket Radio</h1>
+<p align="center"><strong>Internet radio in a 97.5 KiB Windows app</strong><br>
+One portable EXE · Windows 10 and 11 x64 · No installer</p>
 
-A tiny, portable internet radio for Windows x64. Pick a station, press **Play**, and watch 24 frequency bands respond to the music. Your library lives in a SQLite file next to the player.
+<p align="center">
+  <strong><a href="https://github.com/alexkosau/pocket-radio/releases/latest/download/PocketRadio.exe">Download PocketRadio.exe</a></strong> &nbsp;·&nbsp;
+  <a href="https://github.com/alexkosau/pocket-radio/releases/latest/download/PocketRadio-win64.zip">Portable ZIP</a> &nbsp;·&nbsp;
+  <a href="https://github.com/alexkosau/pocket-radio/releases/latest">Release notes &amp; checksums</a>
+</p>
 
-[Download PocketRadio.exe](https://github.com/alexkosau/pocket-radio/releases/latest/download/PocketRadio.exe) · [Portable ZIP](https://github.com/alexkosau/pocket-radio/releases/latest/download/PocketRadio-win64.zip) · [Checksums and release notes](https://github.com/alexkosau/pocket-radio/releases/latest)
+Carry your stations on a USB drive or turn a mini PC connected to speakers into an internet radio. Pocket Radio starts with eight stations. Double-click one to listen, or add your own MP3 stream.
 
 ![Pocket Radio playing Groove Salad with a live spectrum and the station library](docs/playing.jpg)
 
-## Run it
+## What fits in 97.5 KiB?
 
-1. Save the EXE in a writable folder on a Windows 10 or 11 x64 PC. If you downloaded the ZIP, extract it first.
-2. Launch `PocketRadio.exe`. It creates `PocketRadio.db` with eight starter stations. Playback starts only when you request it.
-3. Double-click a station or select it and press **Enter**. Use **Prev** and **Next** to move through the filtered list.
+The **99,840-byte executable** includes the MP3 decoder, a 24-band live spectrum analyzer, and a native Windows player with search, favorites, and keyboard controls. It follows your Windows light or dark theme and adjusts to larger text.
 
-To upgrade, close the player and replace only the EXE. To move your library, close the app and copy both files. SQLite may create a temporary journal while saving changes.
+Your stations and settings live in a separate `PocketRadio.db` beside the EXE. The starter database takes about **24 KiB**, bringing the two files to roughly **122 KiB** before you grow your collection.
 
-The Windows binary is unsigned. To verify your download, compare the following output with the matching entry in `SHA256SUMS.txt` on the same release.
+## Start listening
+
+1. **Save the player** in a writable folder on your PC or USB drive. If you chose the ZIP, extract it first.
+2. **Open `PocketRadio.exe`** with an internet connection. Select a station and press **Enter**. Use **Prev** and **Next** to step through your filtered list.
+3. **Take your library with you.** Close the app before unplugging the drive or copying the two files. On another PC, open the same EXE to pick up your saved favorites and volume.
+
+**Upgrading?** Close the app and replace only the EXE. Keep `PocketRadio.db`. SQLite may create a temporary journal while saving changes.
+
+<details>
+<summary>Verify the unsigned Windows download</summary>
+
+Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/alexkosau/pocket-radio/releases/latest/download/SHA256SUMS.txt) for the latest release.
 
 ```powershell
 Get-FileHash .\PocketRadio.exe -Algorithm SHA256
 ```
+
+</details>
 
 ## Make it yours
 
